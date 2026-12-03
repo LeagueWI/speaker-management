@@ -12,6 +12,8 @@
       "binding": "PROGRAM_TEMPLATES"
     }
   ],
+  "durable_objects": {"bindings": [{"name": "SPEAKER_WRITES", "class_name": "SpeakerWriteQueue"}]},
+  "migrations": [{"tag": "speaker-writes-v1", "new_sqlite_classes": ["SpeakerWriteQueue"]}],
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",

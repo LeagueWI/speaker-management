@@ -1,3 +1,4 @@
+import { groupId, groupMembers, sharedContact, contactFields, conflict } from './speaker-groups.js';
 const DEFAULT_BASE = 'https://api.jotform.com';
 export const DATA_FORM_TITLE = 'League Speaker Management Data';
 export const EMAIL_FORM_TITLE = 'League Speaker Email Dispatcher';
@@ -123,8 +124,13 @@ export async function questionMap(env, formId) {
 }
 
 export async function formSubmissions(env, formId) {
-  const r = await jf(env, `/form/${encodeURIComponent(formId)}/submissions?limit=1000&orderby=created_at`);
-  return Array.isArray(r.content) ? r.content : [];
+  const submissions = [];
+  for (let offset = 0; ; offset += 1000) {
+    const r = await jf(env, `/form/${encodeURIComponent(formId)}/submissions?limit=1000&offset=${offset}&orderby=id`);
+    if (!Array.isArray(r.content)) throw new Error('Could not read Jotform submissions.');
+    submissions.push(...r.content);
+    if (r.content.length < 1000) return submissions;
+  }
 }
 
 export function answerByName(submission, qmap, name) {
@@ -164,19 +170,45 @@ function submissionBody(qmap, values) {
   return body;
 }
 
-export async function upsertRecord(env, record) {
+export async function upsertRecord(env, record, snapshot) {
   if (!record?.type || !record?.id || typeof record.payload !== 'object') {
     const err = new Error('Record requires type, id, and payload.');
     err.status = 400;
     throw err;
   }
-  const data = await readRecords(env);
+  const data = snapshot || await readRecords(env);
   if (!data.form) {
     const err = new Error('The Jotform data form has not been created. Run /api/setup first.');
     err.status = 409;
     throw err;
   }
   const existing = data.records.find(r => r.type === record.type && r.id === record.id);
+  if (record.expectedUpdatedAt && !existing) throw conflict('This assignment has been removed. Refresh to continue.');
+  if (record.type === 'speaker' && existing) {
+    const members = groupMembers(data.records, groupId(existing));
+    const contactOwner = members[0];
+    const incoming = { ...record.payload };
+    delete incoming._updatedAt;
+    delete incoming.personId;
+    if (incoming.sessionId && members.some(r => r.id !== existing.id && r.payload.sessionId === incoming.sessionId)) {
+      throw conflict('This speaker is already assigned to that session.');
+    }
+    if (record.expectedUpdatedAt && record.expectedUpdatedAt !== existing.updatedAt) {
+      throw conflict('Someone updated this assignment. Reopen it to see their changes.');
+    }
+    if (record.expectedContact && contactFields.some(key => record.expectedContact[key] !== sharedContact(contactOwner)[key])) {
+      throw conflict('Someone updated this contact. Reopen the speaker to see their changes.');
+    }
+    if (contactOwner.id !== existing.id) {
+      const changes = Object.fromEntries(contactFields.filter(key => key in incoming &&
+        incoming[key] !== (contactOwner.payload[key] ?? '')).map(key => [key, incoming[key]]));
+      if (Object.keys(changes).length) {
+        await upsertRecord(env, {type: 'speaker', id: contactOwner.id, payload: changes}, data);
+      }
+      for (const field of contactFields) delete incoming[field];
+    }
+    record = {...record, payload: {...existing.payload, ...incoming}};
+  }
   const values = {
     recordType: record.type,
     recordId: record.id,
@@ -202,6 +234,24 @@ export async function deleteRecord(env, type, id) {
   const data = await readRecords(env);
   const existing = data.records.find(r => r.type === type && r.id === id);
   if (!existing) return { action: 'not-found' };
+  if (type === 'session' && data.records.some(r => r.type === 'speaker' && r.payload.sessionId === id)) {
+    throw conflict('The session still has a speaker assignment. Refresh before removing it.');
+  }
+  if (type === 'event' && data.records.some(r => ['session','speaker'].includes(r.type) && r.payload.eventId === id)) {
+    throw conflict('The event still has sessions or speakers. Refresh before removing it.');
+  }
+  if (type === 'speaker') {
+    const members = groupMembers(data.records, groupId(existing));
+    if (members.length > 1 && members[0].id === id) {
+      // Transfer the latest shared details before deleting their current owner.
+      const next = members[1];
+      const values = {...next.payload, ...sharedContact(existing)};
+      const encoded = submissionBody(data.qmap, {payloadJson: JSON.stringify(values), updatedAt: new Date().toISOString()});
+      await jf(env, '/submission/' + encodeURIComponent(next.submissionId), {
+        method: 'POST', headers: {'content-type': 'application/x-www-form-urlencoded;charset=UTF-8'}, body: encoded
+      });
+    }
+  }
   await jf(env, `/submission/${encodeURIComponent(existing.submissionId)}`, { method: 'DELETE' });
   return { action: 'deleted', submissionId: existing.submissionId };
 }
