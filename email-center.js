@@ -225,7 +225,7 @@
       const s=recipients[i],m=messages[i];if(!s)return;
       records.push({type:'communication',id:uid('comm'),payload:{eventId:s.eventId,sessionId:s.sessionId,speakerId:s.id,recipientName:m.recipientName,to:m.to,templateId:template?.id||'',templateName:label,messageType:m.messageType,subject:m.subject,body:m.body,senderName:m.senderName,staffContactEmail:m.replyTo,status:'Submitted',provider:'Jotform',providerStatus:r.status,sentAt:now}});
       if(m.messageType==='logistics'&&s.logisticsStatus==='Not sent'){
-        const updated={...s,logisticsStatus:'Sent'};delete updated.id;delete updated._updatedAt;speakerUpdates.set(s.id,{type:'speaker',id:s.id,payload:updated});
+        const updated={logisticsStatus:'Sent'};speakerUpdates.set(s.id,{type:'speaker',id:s.id,payload:updated});
       }
     });
     records.push(...speakerUpdates.values());

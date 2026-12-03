@@ -1,4 +1,4 @@
-import { json, errorResponse, readRecords, jf } from './lib/jotform.js';
+import { json, errorResponse, readRecords, upsertRecord, jf } from './lib/jotform.js';
 
 function submissionBody(qmap, values) {
   const body = new URLSearchParams();
@@ -30,6 +30,13 @@ export async function onRequestPost({ request, env }) {
 
       const key = `${record.type}::${record.id}`;
       const found = existing.get(key);
+      if (record.type === 'speaker' && (found?.payload.personId || data.records.some(r => r.type === 'speaker' && r.payload.personId === record.id) || !record.payload.sessionId)) {
+        // Refresh between speaker rows so linked contact edits see previous rows.
+        if (!found && !record.payload.sessionId) throw new Error('This assignment has been removed.');
+        const result = await upsertRecord(env, record);
+        results.push({ok: true, action: result.action, id: record.id, submissionId: result.submissionId});
+        continue;
+      }
       const values = {
         recordType: record.type,
         recordId: record.id,

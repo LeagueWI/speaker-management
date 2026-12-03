@@ -1,3 +1,4 @@
+import {groupId, groupMembers, sharedContact} from './lib/speaker-groups.js';
 import { json, errorResponse, readRecords } from './lib/jotform.js';
 
 export async function onRequestGet({ env }) {
@@ -8,7 +9,11 @@ export async function onRequestGet({ env }) {
       const item = { id: r.id, ...r.payload, _updatedAt: r.updatedAt };
       if (r.type === 'event') state.events.push(item);
       else if (r.type === 'session') state.sessions.push(item);
-      else if (r.type === 'speaker') state.speakers.push(item);
+      else if (r.type === 'speaker') {
+        const members = groupMembers(data.records, groupId(r));
+        if (members.length > 1 || r.payload.personId) Object.assign(item, sharedContact(members[0]), {personId: groupId(r)});
+        state.speakers.push(item);
+      }
       else if (r.type === 'program-block') state.programBlocks.push(item);
       else if (r.type === 'program-flow') state.programFlows.push(item);
       else if (r.type === 'communication') state.communications.push(item);
