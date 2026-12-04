@@ -183,6 +183,14 @@ export async function upsertRecord(env, record, snapshot) {
     throw err;
   }
   const existing = data.records.find(r => r.type === record.type && r.id === record.id);
+  if (record.type === 'program-flow') {
+    if (!data.records.some(r => r.type === 'event' && r.id === record.payload.eventId)) {
+      throw conflict('This event no longer exists. Refresh the event list.');
+    }
+    if ('expectedUpdatedAt' in record && record.expectedUpdatedAt !== (existing?.updatedAt ?? null)) {
+      throw conflict('Another layout was saved for this event. Your draft is still here. Refresh sessions to load the saved layout.');
+    }
+  }
   if (record.expectedUpdatedAt && !existing) throw conflict('This assignment has been removed. Refresh to continue.');
   if (record.type === 'speaker' && existing) {
     const members = groupMembers(data.records, groupId(existing));
@@ -221,13 +229,13 @@ export async function upsertRecord(env, record, snapshot) {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body
     });
-    return { action: 'updated', submissionId: existing.submissionId, jotform: r.content };
+    return { action: 'updated', updatedAt: values.updatedAt, submissionId: existing.submissionId, jotform: r.content };
   }
   const r = await jf(env, `/form/${encodeURIComponent(data.form.id)}/submissions`, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body
   });
-  return { action: 'created', submissionId: r.content?.submissionID, jotform: r.content };
+  return { action: 'created', updatedAt: values.updatedAt, submissionId: r.content?.submissionID, jotform: r.content };
 }
 
 export async function deleteRecord(env, type, id) {

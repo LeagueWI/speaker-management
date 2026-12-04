@@ -5,6 +5,10 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const model=window.LeagueProgramModel;
 const uid=()=> 'flow_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8);
 let data={events:[],sessions:[],speakers:[],programBlocks:[],programFlows:[]},eventId='',rows=[],dirty=false,busy=false;
+const drafts = new Map();
+let baseRevision = null;
+let refreshSequence = 0;
+let pendingState = null;
 const event=()=>data.events.find(e=>e.id===eventId);
 const sess=id=>data.sessions.find(s=>s.id===id&&s.eventId===eventId);
 const ix=id=>rows.findIndex(r=>r.id===id);
@@ -46,6 +50,9 @@ function sessionCard(sid,r,n){
 function render(){
  const preview=$('pfeRows');if(!preview)return;
  const editor=$('pfeEditor');editor.hidden=!eventId;
+ $('pfeEvent').disabled=busy;
+ $('pfeRefresh').disabled=busy;
+ editor.inert=busy;
  $('pfeSave').disabled=!eventId||busy;
  $('pfeExport').disabled=!eventId||busy;
  $('pfeRebuild').disabled=!eventId||busy;
@@ -72,18 +79,35 @@ async function api(path,options={}){
  if(!response.ok||body.ok===false)throw Error(body.error||'Request failed: '+response.status);
  return body;
 }
-async function refresh(preferred=''){
- const incoming=await api('/api/state');
- data={events:[],sessions:[],speakers:[],programBlocks:[],programFlows:[],...(incoming.state||{})};
- const select=$('pfeEvent'),previous=preferred||eventId||select.value;
+function rememberDraft() {
+ if (dirty && eventId) drafts.set(eventId, {rows, baseRevision});
+}
+function applyState(shared, discardCurrent=false) {
+ if (discardCurrent) drafts.delete(eventId);
+ else rememberDraft();
+ data={events:[],sessions:[],speakers:[],programBlocks:[],programFlows:[],...shared};
+ const select=$('pfeEvent');
  select.innerHTML=option('','Choose an event')+data.events.map(e=>option(e.id,e.name)).join('');
- eventId=data.events.some(e=>e.id===previous)?previous:(data.events.find(e=>['Planning','Active'].includes(e.status))?.id||data.events[0]?.id||'');
- select.value=eventId;loadRows();
+ if (!data.events.some(e=>e.id===eventId)) {
+  eventId=data.events.find(e=>['Planning','Active'].includes(e.status))?.id||data.events[0]?.id||'';
+ }
+ select.value=eventId;
+ loadRows();
+}
+async function refresh(discardCurrent=false){
+ const sequence=++refreshSequence;
+ const incoming=await api('/api/state');
+ if(sequence===refreshSequence) applyState(incoming.state,discardCurrent);
 }
 function loadRows(){
  const flow=data.programFlows.find(x=>x.eventId===eventId||x.id===eventId);
- rows=model.reconcile(flow?.rows,data.sessions,eventId,data.programBlocks);dirty=false;render();
- message('Program assembled from your existing session records. Arrange it below, then export to Word.');
+ const draft=drafts.get(eventId);
+ baseRevision=draft ? draft.baseRevision : flow?._updatedAt??null;
+ rows=model.reconcile(draft?.rows??flow?.rows,data.sessions,eventId,data.programBlocks);
+ dirty=!!draft;
+ render();
+ message(dirty?'Unsaved changes for this event. Choose Save layout when ready.':'');
+ $('pfeMessage').hidden=!dirty;
 }
 function rowMove(id,direction){const p=ix(id),q=p+direction;if(p<0||q<0||q>=rows.length)return;[rows[p],rows[q]]=[rows[q],rows[p]];changed();}
 function columnMove(id,sid,direction){
@@ -128,15 +152,29 @@ function saveItem(){
 }
 async function save(){
  if(!eventId||busy)return;
- busy=true;render();
+ ++refreshSequence;busy=true;render();
  try{
-  const payload={eventId,version:1,rows:rows.map(model.cleanRow)};
-  await api('/api/record',{method:'POST',body:JSON.stringify({type:'program-flow',id:eventId,payload})});
+  const previous=data.programFlows.find(x=>x.eventId===eventId||x.id===eventId);
+  const id=previous?.id||eventId;
+  const payload={...previous,eventId,version:1,rows:rows.map(model.cleanRow)};
+  delete payload._updatedAt;
+  delete payload.id;
+  const result=await api('/api/record',{method:'POST',body:JSON.stringify({type:'program-flow',id,payload,expectedUpdatedAt:baseRevision})});
   data.programFlows=data.programFlows.filter(x=>x.eventId!==eventId&&x.id!==eventId);
-  data.programFlows.push({...payload,id:eventId});dirty=false;
+  baseRevision=result.updatedAt;
+  data.programFlows.push({...payload,id,_updatedAt:baseRevision});drafts.delete(eventId);dirty=false;
   message('Layout saved. Sessions, rooms and speakers have not been modified.');
  }catch(e){message('Could not save: '+e.message,true);throw e;}
- finally{busy=false;render();}
+ finally{finishRequest();}
+}
+function finishRequest(){
+ busy=false;
+ if(pendingState){
+  // Fetch the post-save revision rather than applying a pre-save snapshot.
+  pendingState=null;
+  refresh().catch(e=>message(e.message,true));
+ }
+ render();
 }
 function download(blob,name){
  const url=URL.createObjectURL(blob),a=document.createElement('a');
@@ -148,8 +186,9 @@ async function exportDoc(){
  try{
   if(dirty)await save();
   const output={...data,programFlowRows:rows.map(model.cleanRow)};
+  const exportName=event()?.name||'Event';
   const doc=await window.LeagueStructuredWord.generate(output,eventId);
-  download(doc,(event()?.name||'Event').replace(/[\\/:*?"<>|]+/g,'-')+' - Program Flow.docx');
+  download(doc,exportName.replace(/[\\/:*?"<>|]+/g,'-')+' - Program Flow.docx');
   message('Word document generated. Open it to make any final formatting edits.');
  }catch(e){message('Could not generate Word document: '+e.message,true);console.error(e);}
 }
@@ -179,12 +218,13 @@ function init(){
  ].join('');
  document.body.appendChild(modal);
  $('pfeEvent').addEventListener('change',()=>{
-  if(dirty&&!confirm('Discard unsaved layout changes?')){$('pfeEvent').value=eventId;return;}
+  rememberDraft();
   eventId=$('pfeEvent').value;loadRows();
  });
  $('pfeRefresh').addEventListener('click',async()=>{
   if(dirty&&!confirm('Discard unsaved changes and refresh session information?'))return;
-  try{await refresh(eventId)}catch(e){message(e.message,true);}
+  busy=true;render();
+  try{await refresh(true)}catch(e){message(e.message,true);}finally{finishRequest();}
  });
  $('pfeSave').addEventListener('click',()=>save().catch(()=>{}));
  $('pfeExport').addEventListener('click',exportDoc);
@@ -210,8 +250,26 @@ function init(){
  $('pfeRows').addEventListener('change',e=>{
   const t=e.target;
   if(t.dataset.pfeMove){assign(t.dataset.pfeFrom,t.dataset.pfeMove,t.value);return;}
+ });
+ $('pfeRows').addEventListener('input',e=>{
+  const t=e.target;
   if(t.dataset.pfeHeading){const r=rows[ix(t.dataset.pfeHeading)];if(r){r.heading=t.value;dirty=true;$('pfeSaveState').textContent='Unsaved layout changes';}}
   if(t.dataset.pfeLabel){const r=rows[ix(t.dataset.pfeRow)];if(r){r.labels[t.dataset.pfeLabel]=t.value;dirty=true;$('pfeSaveState').textContent='Unsaved layout changes';}}
+ });
+ window.addEventListener('league-state-loaded',e=>{
+  ++refreshSequence;
+  if(busy){
+   // A pending save owns the current rows. Update the event list after it completes.
+   pendingState=e.detail;
+   return;
+  }
+  applyState(e.detail);
+ });
+ document.querySelector('.nav button[data-view="events"]')?.addEventListener('click',()=>{
+  if(!busy) refresh().catch(e=>message(e.message,true));
+ });
+ window.addEventListener('beforeunload',e=>{
+  if(dirty||drafts.size){e.preventDefault();e.returnValue='';}
  });
  refresh().catch(e=>message('Could not load events: '+e.message,true));
 }
