@@ -84,17 +84,19 @@ function visualTable(s,id){
   if(!ids.length){
    result.push(row([timeCell([para(entry.time||'',{size:17})]),cell([para('Session not yet assigned',{size:17,italic:true})],12),notesCell([])]));continue;
   }
+  const mixedTimes=entry.manualGroup && new Set(ids.map(sid=>sessions.get(sid).time)).size>1;
   for(let start=0;start<ids.length;start+=12){
    const batch=ids.slice(start,start+12);
    if(batch.length===1){
     const x=sessions.get(batch[0]);
-    result.push(row([timeCell([para(entry.time||x.time||'',{size:17})]),cell(sessionParagraphs(s,x,false),12,'EDEDED'),notesCell([...(roomFor(s,x)?[para(roomFor(s,x),{size:16})]:[]),...(entry.notes?[para(entry.notes,{size:15})]:[])])]));
+    result.push(row([timeCell([para(mixedTimes?x.time||'Time TBD':entry.time||x.time||'',{size:17})]),cell(sessionParagraphs(s,x,false),12,'EDEDED'),notesCell([...(roomFor(s,x)?[para(roomFor(s,x),{size:16})]:[]),...(entry.notes?[para(entry.notes,{size:15})]:[])])]));
    }else{
     const spans=batch.map((_,i)=>Math.floor(12/batch.length)+(i<12%batch.length?1:0));
-    const cells=[timeCell([para(entry.time||'',{size:17})])];
+    const cells=[timeCell([para(mixedTimes?'Session times':entry.time||'',{size:17})])];
     batch.forEach((sid,i)=>{
      const x=sessions.get(sid),parts=[];
      const label=entry.labels?.[sid];
+     if(mixedTimes)parts.push(para(x.time||'Time TBD',{bold:true,size:17}));
      if(label)parts.push(para(label,{bold:true,size:18,center:true}));
      parts.push(...sessionParagraphs(s,x,true));
      cells.push(cell(parts,spans[i],'FFFFFF'));

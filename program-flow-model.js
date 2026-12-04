@@ -62,7 +62,7 @@ function build(sessions,eventId,legacyBlocks=[]){
 }
 function cleanRow(row){
  const kind=['sessions','activity','heading'].includes(row?.kind)?row.kind:'sessions';
- return {id:norm(row?.id),kind,date:norm(row?.date),time:norm(row?.time),
+ return {...(row?.manualGroup===true?{manualGroup:true}:{}),id:norm(row?.id),kind,date:norm(row?.date),time:norm(row?.time),
    heading:norm(row?.heading),title:norm(row?.title),notes:norm(row?.notes),
    labels:row?.labels&&typeof row.labels==='object'&&!Array.isArray(row.labels)?{...row.labels}:{},
    sessionIds:Array.isArray(row?.sessionIds)?row.sessionIds.map(norm).filter(Boolean):[]};
@@ -78,10 +78,11 @@ function reconcile(saved,sessions,eventId,legacyBlocks=[]){
    row.sessionIds=row.sessionIds.filter(id=>{
      if(!known.has(id)||used.has(id))return false;
      const current=known.get(id);
-     if(current.date!==row.date||timeKey(current.time)!==timeKey(row.time))return false;
+     if(current.date!==row.date||(!row.manualGroup&&timeKey(current.time)!==timeKey(row.time)))return false;
      used.add(id);return true;
    });
    if(!row.sessionIds.length)continue;
+   if(row.manualGroup)row.time=norm(known.get(row.sessionIds[0]).time);
   }else row.sessionIds=[];
   rows.push(row);
  }
