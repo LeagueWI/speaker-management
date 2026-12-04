@@ -101,3 +101,23 @@ test('existing agenda-only activity blocks are copied into initial program flow'
  assert.ok(rows.some(r=>r.heading==='Breakout Sessions 1'));
  assert.equal(rows.flatMap(r=>r.sessionIds).filter(id=>id==='b').length,1);
 });
+
+test('a manual same-day group retains separate scheduled times on reopen and in Word',()=>{
+ const rows=model.build(sessions,'e');
+ const source=rows.shift(), target=rows[0];
+ target.manualGroup=true;
+ target.heading='Morning program';
+ target.sessionIds.push(...source.sessionIds);
+ target.labels.a='Opening';
+ const reopened=model.reconcile(rows,sessions,'e');
+ const group=reopened.find(r=>r.id===target.id);
+ assert.deepEqual(Array.from(group.sessionIds),Array.from(target.sessionIds));
+ assert.equal(group.heading,'Morning program');
+ assert.equal(group.labels.a,'Opening');
+ const xml=word.documentXML(data(reopened),'e');
+ for(const sid of group.sessionIds)assert.ok(xml.includes(sessions.find(s=>s.id===sid).time));
+ const rescheduled=sessions.map(s=>s.id==='a'?{...s,date:'2027-05-14'}:s);
+ const refreshed=model.reconcile(reopened,rescheduled,'e');
+ assert.equal(refreshed.find(r=>r.sessionIds.includes('a')).date,'2027-05-14');
+ assert.equal(refreshed.flatMap(r=>r.sessionIds).filter(id=>id==='a').length,1);
+});

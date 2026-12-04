@@ -33,9 +33,14 @@ function rowTools(r,position){
  (r.kind==='sessions'?'':button('edit',r.id,'Edit','Edit agenda item')+button('remove',r.id,'Remove','Remove agenda item'))+'</div>';
 }
 function moveMenu(id,r){
- const candidates=rows.filter(t=>t.kind==='sessions'&&t.id!==r.id&&t.date===r.date&&model.timeKey(t.time)===model.timeKey(r.time));
- return '<select data-pfe-move="'+esc(id)+'" data-pfe-from="'+esc(r.id)+'" aria-label="Move or group session"><option value="">Move or group…</option><option value="new">Separate into new row</option>'+
- candidates.map(t=>option(t.id,'Group with '+(t.sessionIds.map(sid=>sess(sid)?.title).filter(Boolean).join(' / ')||'empty row'))).join('')+'</select>';
+ const candidates=rows.filter(t=>t.kind==='sessions'&&t.id!==r.id&&t.date===r.date);
+ const split=r.sessionIds.length>1?option('new','Separate into new row'):'';
+ const targets=candidates.map(t=>option(t.id,'Group with '+t.sessionIds.map(sid=>sess(sid)?.title).filter(Boolean).join(' / ')+' ('+(t.time||'Time TBD')+')')).join('');
+ return '<select data-pfe-move="'+esc(id)+'" data-pfe-from="'+esc(r.id)+'" aria-label="Move or group session"'+(!targets&&!split?' disabled':'')+'>'+
+ option('',targets||split?'Move or group…':'No other session rows this day')+split+targets+'</select>';
+}
+function mixedTimes(r){
+ return new Set(r.sessionIds.map(id=>model.timeKey(sess(id)?.time))).size>1;
 }
 function sessionCard(sid,r,n){
  const s=sess(sid);if(!s)return'';
@@ -44,7 +49,7 @@ function sessionCard(sid,r,n){
  (r.sessionIds.length>1?'<div class="pfe-card-head"><input data-pfe-label="'+esc(sid)+'" data-pfe-row="'+esc(r.id)+'" aria-label="Optional column label" placeholder="Column label (optional)" value="'+esc(r.labels?.[sid]||'')+'">'+button('left',r.id,'←','Move left',sid,p===0)+button('right',r.id,'→','Move right',sid,p===r.sessionIds.length-1)+'</div>':'')+
  '<strong>'+esc(s.title||'Untitled session')+'</strong>'+
  (place?'<small>'+esc(place)+'</small>':'')+(speakers?'<small>'+esc(speakers)+'</small>':'')+
- (r.date!==s.date||model.timeKey(r.time)!==model.timeKey(s.time)?'<small class="pfe-warning">Session date or time differs from this display row</small>':'')+
+ (mixedTimes(r)?'<small>'+esc(s.time||'Time TBD')+'</small>':'')+
  moveMenu(sid,r)+'</div>';
 }
 function render(){
@@ -65,7 +70,7 @@ function render(){
   const day=r.date===last?'':'<div class="pfe-day">'+esc(labelDate(r.date))+'</div>';last=r.date;
   if(r.kind==='heading')return day+'<div class="pfe-heading"><strong>'+esc(r.title)+'</strong>'+rowTools(r,i)+'</div>';
   if(r.kind==='activity')return day+'<div class="pfe-row"><div class="pfe-time">'+esc(r.time)+'</div><div class="pfe-activity"><strong>'+esc(r.title)+'</strong>'+(r.notes?'<small>'+esc(r.notes)+'</small>':'')+'</div>'+rowTools(r,i)+'</div>';
-  return day+'<div class="pfe-row"><div class="pfe-time">'+esc(r.time||'Time TBD')+'</div><div class="pfe-session-area"><div class="pfe-row-header">'+
+  return day+'<div class="pfe-row"><div class="pfe-time">'+esc(mixedTimes(r)?'Session times':r.time||'Time TBD')+'</div><div class="pfe-session-area"><div class="pfe-row-header">'+
   (r.sessionIds.length>1?'<input data-pfe-heading="'+esc(r.id)+'" placeholder="Section heading (optional)" aria-label="Section heading" value="'+esc(r.heading||'')+'">':'<span class="pfe-muted">Session</span>')+
   rowTools(r,i)+'</div><div class="pfe-concurrent" style="--pfe-columns:'+Math.min(r.sessionIds.length||1,12)+'">'+
   (r.sessionIds.length?r.sessionIds.map(id=>sessionCard(id,r,r.sessionIds.length)).join(''):'<div class="pfe-empty">Empty row. Move a session here to fill it.</div>')+
@@ -120,15 +125,23 @@ function assign(from,id,target){
  const r=rows[ix(from)];if(!r||!r.sessionIds.includes(id)||!target)return;
  let into;
  if(target==='new'){
-  into={id:uid(),kind:'sessions',date:r.date,time:r.time,heading:'',notes:'',labels:{},sessionIds:[]};
+  if(r.sessionIds.length<2)return;
+  into={id:uid(),kind:'sessions',date:r.date,time:sess(id)?.time||'',heading:'',notes:'',labels:{},sessionIds:[]};
   rows.splice(ix(from)+1,0,into);
  }else{
   into=rows[ix(target)];
-  if(!into||into.kind!=='sessions'||into.date!==r.date||model.timeKey(into.time)!==model.timeKey(r.time))return;
+  if(!into||into.kind!=='sessions'||into.date!==r.date||into===r)return;
  }
+ if(target!=='new' && model.timeKey(sess(id)?.time)!==model.timeKey(into.time))into.manualGroup=true;
  r.sessionIds=r.sessionIds.filter(sid=>sid!==id);into.sessionIds.push(id);
  if(r.labels?.[id]){into.labels[id]=r.labels[id];delete r.labels[id];}
- if(!r.sessionIds.length)rows.splice(ix(r.id),1);changed();
+ if(!r.sessionIds.length){
+  for(const key of ['heading','notes']){
+   if(r[key] && r[key]!==into[key])into[key]=[into[key],r[key]].filter(Boolean).join(' / ');
+  }
+  rows.splice(ix(r.id),1);
+ }else if(r.manualGroup)r.time=sess(r.sessionIds[0])?.time||'';
+ changed();
 }
 function editItem(r,kind){
  $('pfeDialogHeading').textContent=r?'Edit agenda item':kind==='heading'?'Add section heading':'Add agenda item';
@@ -202,7 +215,7 @@ function init(){
  '<div id="pfeEditor" hidden><div class="toolbar"><div class="toolbar-left"><button type="button" class="btn small" id="pfeAddHeading">+ Section heading</button><button type="button" class="btn small" id="pfeAddActivity">+ Agenda item</button></div>',
  '<div class="toolbar-left"><button type="button" class="btn small" id="pfeRebuild">Rebuild from sessions</button><button type="button" class="btn" id="pfeSave">Save layout</button><button type="button" class="btn primary" id="pfeExport">Export Word</button></div></div>',
  '<div class="pfe-save-state" id="pfeSaveState"></div><div id="pfeRows" class="pfe-preview"></div>',
- '<p class="hint">Use arrows to change the order. The Move or group menu lets you combine or separate simultaneous sessions. Headings and column labels are optional. This does not change your session records.</p></div>',
+ '<p class="hint">Use Move or group to place sessions from the same day side by side. Each session keeps its scheduled time. Use the arrows to change display order.</p></div>',
  '<div id="pfeMessage" class="notice" hidden></div>'
  ].join('');
  view.insertBefore(div,list);
