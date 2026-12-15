@@ -42,3 +42,13 @@
 .pf-classic summary{cursor:pointer;font-size:.83rem;font-weight:600;color:var(--muted);padding:10px 15px}
 .pf-classic #programFlowPanel{margin:0;border:0;box-shadow:none;border-radius:0}
 @media(max-width:760px){.pfe-row{grid-template-columns:98px minmax(0,1fr)}.pfe-concurrent{grid-template-columns:repeat(var(--pfe-columns,1),minmax(170px,1fr))}.pfe-time{padding:9px 6px;font-size:.77rem}}
+
+/* Program Flow direct row movement (keyboard and pointer). */
+.pfe-tools{flex-wrap:wrap;min-width:0}
+.pfe-position{max-width:190px;width:auto;min-width:0;font-size:.76rem;padding:6px 8px}
+.pfe-drag{cursor:grab;touch-action:auto}
+.pfe-drag:active{cursor:grabbing}
+.pfe-drop-before{box-shadow:inset 0 3px 0 var(--navy,#19286b)}
+.pfe-drop-after{box-shadow:inset 0 -3px 0 var(--navy,#19286b)}
+.pfe-row-header{flex-wrap:wrap}
+.pfe-heading{flex-wrap:wrap;gap:8px}

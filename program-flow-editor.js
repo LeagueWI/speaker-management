@@ -9,6 +9,7 @@ const drafts = new Map();
 let baseRevision = null;
 let refreshSequence = 0;
 let pendingState = null;
+let draggedRowId = null;
 const event=()=>data.events.find(e=>e.id===eventId);
 const sess=id=>data.sessions.find(s=>s.id===id&&s.eventId===eventId);
 const ix=id=>rows.findIndex(r=>r.id===id);
@@ -28,16 +29,27 @@ function message(s,bad=false){
 }
 const option=(value,text)=>'<option value="'+esc(value)+'">'+esc(text)+'</option>';
 const button=(action,id,symbol,title,sid,disabled=false)=>'<button type="button" class="btn small" data-pfe-action="'+action+'" data-pfe-id="'+esc(id)+'"'+(sid?' data-pfe-sid="'+esc(sid)+'"':'')+' title="'+esc(title)+'" aria-label="'+esc(title)+'"'+(disabled?' disabled':'')+'>'+symbol+'</button>';
+function rowName(r){
+ return (r.time?r.time+' · ':'')+(r.kind==='sessions'?(r.sessionIds.map(id=>sess(id)?.title).filter(Boolean).join(' / ')||'Session row'):r.title||'Agenda item');
+}
+function positionOptions(r){
+ const targets=rows.filter(t=>t.id!==r.id&&t.date===r.date);
+ return targets.map(t=>option('before:'+t.id,'Before '+rowName(t))+option('after:'+t.id,'After '+rowName(t))).join('');
+}
 function rowTools(r,position){
- return '<div class="pfe-tools">'+button('up',r.id,'↑','Move row up','',position===0)+button('down',r.id,'↓','Move row down','',position===rows.length-1)+
+ const targets=positionOptions(r);
+ const drag=targets?'<button type="button" class="btn small pfe-drag" draggable="true" data-pfe-drag="'+esc(r.id)+'" title="Drag to reorder within this day" aria-label="Drag row; alternatively use Move to">⠿</button>':'';
+ const move=targets?'<select class="pfe-position" data-pfe-position="'+esc(r.id)+'" aria-label="Move row to another position">'+option('','Move to…')+targets+'</select>':'';
+ return '<div class="pfe-tools">'+drag+button('up',r.id,'↑','Move row up','',position===0||rows[position-1].date!==r.date)+button('down',r.id,'↓','Move row down','',position===rows.length-1||rows[position+1].date!==r.date)+move+
  (r.kind==='sessions'?'':button('edit',r.id,'Edit','Edit agenda item')+button('remove',r.id,'Remove','Remove agenda item'))+'</div>';
 }
 function moveMenu(id,r){
  const candidates=rows.filter(t=>t.kind==='sessions'&&t.id!==r.id&&t.date===r.date);
  const split=r.sessionIds.length>1?option('new','Separate into new row'):'';
+ const positions=r.sessionIds.length>1?positionOptions(r):'';
  const targets=candidates.map(t=>option(t.id,'Group with '+t.sessionIds.map(sid=>sess(sid)?.title).filter(Boolean).join(' / ')+' ('+(t.time||'Time TBD')+')')).join('');
  return '<select data-pfe-move="'+esc(id)+'" data-pfe-from="'+esc(r.id)+'" aria-label="Move or group session"'+(!targets&&!split?' disabled':'')+'>'+
- option('',targets||split?'Move or group…':'No other session rows this day')+split+targets+'</select>';
+ option('',targets||split?'Move or group…':'No other session rows this day')+split+(positions?'<optgroup label="Separate session and move">'+positions+'</optgroup>':'')+(targets?'<optgroup label="Group side by side">'+targets+'</optgroup>':'')+'</select>';
 }
 function mixedTimes(r){
  return new Set(r.sessionIds.map(id=>model.timeKey(sess(id)?.time))).size>1;
@@ -68,9 +80,9 @@ function render(){
  let last=null;
  preview.innerHTML=rows.map((r,i)=>{
   const day=r.date===last?'':'<div class="pfe-day">'+esc(labelDate(r.date))+'</div>';last=r.date;
-  if(r.kind==='heading')return day+'<div class="pfe-heading"><strong>'+esc(r.title)+'</strong>'+rowTools(r,i)+'</div>';
-  if(r.kind==='activity')return day+'<div class="pfe-row"><div class="pfe-time">'+esc(r.time)+'</div><div class="pfe-activity"><strong>'+esc(r.title)+'</strong>'+(r.notes?'<small>'+esc(r.notes)+'</small>':'')+'</div>'+rowTools(r,i)+'</div>';
-  return day+'<div class="pfe-row"><div class="pfe-time">'+esc(mixedTimes(r)?'Session times':r.time||'Time TBD')+'</div><div class="pfe-session-area"><div class="pfe-row-header">'+
+  if(r.kind==='heading')return day+'<div class="pfe-heading" data-pfe-drop="'+esc(r.id)+'"><strong>'+esc(r.title)+'</strong>'+rowTools(r,i)+'</div>';
+  if(r.kind==='activity')return day+'<div class="pfe-row" data-pfe-drop="'+esc(r.id)+'"><div class="pfe-time">'+esc(r.time)+'</div><div class="pfe-activity"><strong>'+esc(r.title)+'</strong>'+(r.notes?'<small>'+esc(r.notes)+'</small>':'')+'</div>'+rowTools(r,i)+'</div>';
+  return day+'<div class="pfe-row" data-pfe-drop="'+esc(r.id)+'"><div class="pfe-time">'+esc(mixedTimes(r)?'Session times':r.time||'Time TBD')+'</div><div class="pfe-session-area"><div class="pfe-row-header">'+
   (r.sessionIds.length>1?'<input data-pfe-heading="'+esc(r.id)+'" placeholder="Section heading (optional)" aria-label="Section heading" value="'+esc(r.heading||'')+'">':'<span class="pfe-muted">Session</span>')+
   rowTools(r,i)+'</div><div class="pfe-concurrent" style="--pfe-columns:'+Math.min(r.sessionIds.length||1,12)+'">'+
   (r.sessionIds.length?r.sessionIds.map(id=>sessionCard(id,r,r.sessionIds.length)).join(''):'<div class="pfe-empty">Empty row. Move a session here to fill it.</div>')+
@@ -114,7 +126,27 @@ function loadRows(){
  message(dirty?'Unsaved changes for this event. Choose Save layout when ready.':'');
  $('pfeMessage').hidden=!dirty;
 }
-function rowMove(id,direction){const p=ix(id),q=p+direction;if(p<0||q<0||q>=rows.length)return;[rows[p],rows[q]]=[rows[q],rows[p]];changed();}
+function rowMove(id,direction){
+ const p=ix(id),q=p+direction;
+ if(p<0||q<0||q>=rows.length)return;
+ if(model.moveRow(rows,id,rows[q].id,direction<0?'before':'after'))changed();
+}
+function parsePosition(value){
+ const separator=value.indexOf(':');
+ const placement=value.slice(0,separator);
+ return separator>0&&['before','after'].includes(placement)?{placement,targetId:value.slice(separator+1)}:null;
+}
+function clearDrop(){
+ $('pfeRows')?.querySelectorAll('.pfe-drop-before,.pfe-drop-after').forEach(el=>el.classList.remove('pfe-drop-before','pfe-drop-after'));
+}
+function dropPosition(e){
+ const target=e.target.closest('[data-pfe-drop]');
+ if(!target||!draggedRowId||busy)return null;
+ const from=rows[ix(draggedRowId)],to=rows[ix(target.dataset.pfeDrop)];
+ if(!from||!to||from===to||from.date!==to.date)return null;
+ const bounds=target.getBoundingClientRect();
+ return {target,targetId:to.id,placement:e.clientY<bounds.top+bounds.height/2?'before':'after'};
+}
 function columnMove(id,sid,direction){
  const r=rows[ix(id)];if(!r)return;
  const p=r.sessionIds.indexOf(sid),q=p+direction;
@@ -123,6 +155,12 @@ function columnMove(id,sid,direction){
 }
 function assign(from,id,target){
  const r=rows[ix(from)];if(!r||!r.sessionIds.includes(id)||!target)return;
+ const position=parsePosition(target);
+ if(position){
+  const times=Object.fromEntries(r.sessionIds.map(sid=>[sid,sess(sid)?.time||'']));
+  if(model.splitAndMove(rows,from,id,position.targetId,position.placement,uid(),times))changed();
+  return;
+ }
  let into;
  if(target==='new'){
   if(r.sessionIds.length<2)return;
@@ -215,7 +253,7 @@ function init(){
  '<div id="pfeEditor" hidden><div class="toolbar"><div class="toolbar-left"><button type="button" class="btn small" id="pfeAddHeading">+ Section heading</button><button type="button" class="btn small" id="pfeAddActivity">+ Agenda item</button></div>',
  '<div class="toolbar-left"><button type="button" class="btn small" id="pfeRebuild">Rebuild from sessions</button><button type="button" class="btn" id="pfeSave">Save layout</button><button type="button" class="btn primary" id="pfeExport">Export Word</button></div></div>',
  '<div class="pfe-save-state" id="pfeSaveState"></div><div id="pfeRows" class="pfe-preview"></div>',
- '<p class="hint">Use Move or group to place sessions from the same day side by side. Each session keeps its scheduled time. Use the arrows to change display order.</p></div>',
+ '<p class="hint">Drag a row by its handle or use Move to to place it anywhere within the same day. Use Move or group to separate a concurrent session or arrange sessions side by side. This changes display order only; scheduled dates, times and speaker assignments stay unchanged. Save layout to keep your changes.</p></div>',
  '<div id="pfeMessage" class="notice" hidden></div>'
  ].join('');
  view.insertBefore(div,list);
@@ -262,8 +300,36 @@ function init(){
  });
  $('pfeRows').addEventListener('change',e=>{
   const t=e.target;
-  if(t.dataset.pfeMove){assign(t.dataset.pfeFrom,t.dataset.pfeMove,t.value);return;}
+  if(t.dataset.pfePosition){
+   const value=parsePosition(t.value);t.value='';
+   if(value&&model.moveRow(rows,t.dataset.pfePosition,value.targetId,value.placement))changed();
+   return;
+  }
+  if(t.dataset.pfeMove){const value=t.value;t.value='';assign(t.dataset.pfeFrom,t.dataset.pfeMove,value);return;}
  });
+ $('pfeRows').addEventListener('dragstart',e=>{
+  const handle=e.target.closest('[data-pfe-drag]');
+  if(!handle||busy||ix(handle.dataset.pfeDrag)<0){e.preventDefault();return;}
+  draggedRowId=handle.dataset.pfeDrag;
+  e.dataTransfer.effectAllowed='move';
+  e.dataTransfer.setData('text/plain',draggedRowId);
+ });
+ $('pfeRows').addEventListener('dragover',e=>{
+  clearDrop();
+  const drop=dropPosition(e);if(!drop)return;
+  e.preventDefault();e.dataTransfer.dropEffect='move';
+  drop.target.classList.add('pfe-drop-'+drop.placement);
+ });
+ $('pfeRows').addEventListener('dragleave',e=>{
+  if(!$('pfeRows').contains(e.relatedTarget))clearDrop();
+ });
+ $('pfeRows').addEventListener('drop',e=>{
+  const drop=dropPosition(e);clearDrop();
+  if(!drop){draggedRowId=null;return;}
+  e.preventDefault();const from=draggedRowId;draggedRowId=null;
+  if(model.moveRow(rows,from,drop.targetId,drop.placement))changed();
+ });
+ $('pfeRows').addEventListener('dragend',()=>{draggedRowId=null;clearDrop();});
  $('pfeRows').addEventListener('input',e=>{
   const t=e.target;
   if(t.dataset.pfeHeading){const r=rows[ix(t.dataset.pfeHeading)];if(r){r.heading=t.value;dirty=true;$('pfeSaveState').textContent='Unsaved layout changes';}}
