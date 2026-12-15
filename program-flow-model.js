@@ -101,5 +101,30 @@ function reconcile(saved,sessions,eventId,legacyBlocks=[]){
  // Sessions update by reference, and their saved layout order stays intact.
  return rows;
 }
-window.LeagueProgramModel={build,reconcile,minutes,timeKey,compare,cleanRow};
+// Reordering changes only presentation order, never row or session data.
+function moveRow(rows,id,targetId,placement='before'){
+ if(!['before','after'].includes(placement)||id===targetId)return false;
+ const from=rows.findIndex(r=>r.id===id),target=rows.findIndex(r=>r.id===targetId);
+ if(from<0||target<0||rows[from].date!==rows[target].date)return false;
+ const index=target+(placement==='after'?1:0)-(from<target?1:0);
+ if(index===from)return false;
+ const [row]=rows.splice(from,1);rows.splice(index,0,row);return true;
+}
+// Split one concurrent session and position it without rewriting its source record.
+// Row-level headings and notes remain on the original group; the session label follows it.
+function splitAndMove(rows,fromId,sessionId,targetId,placement,newId,sessionTimes){
+ if(!['before','after'].includes(placement)||fromId===targetId||!newId||rows.some(r=>r.id===newId))return false;
+ const source=rows.find(r=>r.id===fromId),target=rows.find(r=>r.id===targetId);
+ if(!source||!target||source.kind!=='sessions'||source.date!==target.date||!source.sessionIds.includes(sessionId))return false;
+ if(source.sessionIds.length===1)return moveRow(rows,fromId,targetId,placement);
+ const nextIds=source.sessionIds.filter(id=>id!==sessionId);
+ const labels={...source.labels},nextLabels={};
+ if(Object.prototype.hasOwnProperty.call(labels,sessionId)){nextLabels[sessionId]=labels[sessionId];delete labels[sessionId];}
+ const item={id:newId,kind:'sessions',date:source.date,time:norm(sessionTimes[sessionId]),heading:'',notes:'',labels:nextLabels,sessionIds:[sessionId]};
+ source.sessionIds=nextIds;source.labels=labels;
+ if(source.manualGroup)source.time=norm(sessionTimes[nextIds[0]]);
+ rows.splice(rows.indexOf(target)+(placement==='after'?1:0),0,item);
+ return true;
+}
+window.LeagueProgramModel={build,reconcile,minutes,timeKey,compare,cleanRow,moveRow,splitAndMove};
 })();
