@@ -27,4 +27,8 @@ cp archive-tools.js public/archive-tools.js
 # Email Center and Program Flow still load lazily when their navigation sections are opened.
 sed -i 's#<script src="/app.js"></script>#<script src="/archive-tools.js"></script><script src="/app.js"></script><script src="/lazy-tools.js"></script>#' public/index.html
 
+# Version the editor and stylesheet together so older browser caches cannot hide new controls.
+flow_version="$(cat public/program-flow-model.js public/program-flow-editor.js public/styles.css public/lazy-tools.js | sha256sum | cut -c1-12)"
+sed -i "s|/styles.css\"|/styles.css?v=$flow_version\"|g; s|/lazy-tools.js\"|/lazy-tools.js?v=$flow_version\"|g" public/index.html
+sed -i "s|/program-flow-model.js'|/program-flow-model.js?v=$flow_version'|g; s|/program-flow-editor.js'|/program-flow-editor.js?v=$flow_version'|g" public/lazy-tools.js
 echo "Prepared Cloudflare Worker static assets in ./public"
